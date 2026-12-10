@@ -84,3 +84,47 @@ python3 -m pytest
 
 The filter should have a smaller position RMSE than the noisy measurements.
 The exact values depend on the selected random seed and noise settings.
+
+## Rocket experiment: multi-rate sensors, Kalman filter + RTS smoother
+
+`src/rocket_kalman_rts.py` reconstructs the vertical trajectory of a model
+rocket from sensors that run at different rates. The data is synthetic (not a
+real flight), so the true trajectory is known and errors can be measured.
+
+| Sensor | Rate | Role |
+|---|---|---|
+| Accelerometer + gyroscope | 50 Hz | Input of the prediction step |
+| Barometer | 10 Hz | Height correction |
+| GPS | 1 Hz | Height correction |
+
+The state is `x = [height, vertical velocity, accelerometer bias]`. The forward
+Kalman filter predicts at every 50 Hz step and corrects only when a barometer
+or GPS sample exists (no interpolation). Because the flight log is stored on
+the chip and processed after landing, a Rauch-Tung-Striebel backward pass then
+refines every past estimate using the later measurements:
+
+```text
+C_k   = P_k A^T (P_{k+1}^-)^-1
+x_k^s = x_k + C_k (x_{k+1}^s - x_{k+1}^-)
+P_k^s = P_k + C_k (P_{k+1}^s - P_{k+1}^-) C_k^T
+```
+
+Run:
+
+```bash
+python3 src/rocket_kalman_rts.py --seed 42
+```
+
+Outputs in `results/`: `rocket_kalman_rts.csv`, `rocket_kalman_rts.png`,
+`rocket_metrics.txt`.
+
+Reference run (`seed = 42`, 0-2 s):
+
+| | Kalman | RTS |
+|---|---|---|
+| Height RMSE | 0.692 m | 0.308 m |
+| Velocity RMSE | 1.168 m/s | 0.108 m/s |
+
+The accelerometer bias estimate (about 0.38 vs the true 0.18 m/s^2) does not
+converge in 2 seconds with only three GPS fixes: the bias and the initial
+velocity error are hard to tell apart over such a short interval.
